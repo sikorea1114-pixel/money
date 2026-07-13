@@ -211,9 +211,9 @@ textarea.report{min-height:180px;font-size:13px;line-height:1.5}
       <div class="sub">현금 ÷ 남은 일수</div>
     </div>
     <div class="card">
-      <div class="label">예상 카드 청구액</div>
-      <div class="big-num" id="hBill" style="font-size:24px">0원</div>
-      <div class="sub" id="hPlannedSub">예정 지출 0원 포함</div>
+      <div class="label">카드 하루 사용 가능</div>
+      <div class="big-num" id="hCardDaily" style="font-size:24px">0원</div>
+      <div class="sub">목표까지 남은 금액 ÷ 남은 일수</div>
     </div>
   </div>
 
@@ -322,9 +322,15 @@ textarea.report{min-height:180px;font-size:13px;line-height:1.5}
   <div class="card list-edit" id="fixedBankList"></div>
   <button class="secondary" id="addFixedBank">＋ 고정비 추가</button>
 
-  <div class="section-title">카드값에 포함되는 고정비 (참고용 · 카드값에서 또 빼지 않음)</div>
+  <div class="section-title">카드값에 포함되는 고정비 (구독료 등 · 카드 사용액에 자동 반영 안 됨)</div>
   <div class="card list-edit" id="fixedCardList"></div>
   <button class="secondary" id="addFixedCard">＋ 항목 추가</button>
+  <div class="sub" id="fixedCardApplyStatus" style="margin:10px 4px 0"></div>
+  <div style="display:flex;gap:8px;margin-top:8px">
+    <button class="secondary" id="fixedCardApplyAll" style="flex:1">📥 이번 달 전체 반영</button>
+    <button class="secondary danger-text" id="fixedCardRemoveAll" style="flex:1">↩️ 반영 취소</button>
+  </div>
+  <div class="sub" style="margin:8px 4px 0">각 항목의 ➕/✅ 버튼으로 하나씩 반영·취소할 수도 있어요. 반영하면 이번 달 카드 지출 내역에 실제로 추가됩니다.</div>
 
   <div class="section-title">카테고리</div>
   <div class="card">
@@ -433,7 +439,7 @@ service cloud.firestore {
     <div class="field"><label>카테고리</label><div class="chips" id="txCats"></div></div>
     <div class="field"><label>날짜</label><input id="txDate" type="date"></div>
     <div class="field" id="txPlannedField"><label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--text)">
-      <input type="checkbox" id="txPlanned" style="width:auto"> 예정된 카드 지출 (아직 안 씀 · 예상 청구액에만 반영)</label>
+      <input type="checkbox" id="txPlanned" style="width:auto"> 예정된 카드 지출 (아직 안 씀 · 다음 달 예상 잔액 계산에만 반영)</label>
     </div>
     <div class="field"><label>메모 (선택)</label><input id="txMemo" placeholder="메모"></div>
     <button class="primary" id="txSave">등록</button>
@@ -558,7 +564,8 @@ function calc(){
   const nextCash = cash + (+DB.settings.salary||0) - cardBillForProjection - fixedBankTotal;
   const rate = goal>0 ? (cardUsed/goal*100) : 0;
   const daily = dday>0 ? Math.floor(cash/dday) : cash;
-  return {cardUsed,cardPlanned,cashUsed,cash,goal,bill,fixedBankTotal,pd,dday,nextCash,rate,daily,
+  const cardDaily = dday>0 ? Math.floor((goal-cardUsed)/dday) : (goal-cardUsed);
+  return {cardUsed,cardPlanned,cashUsed,cash,goal,bill,fixedBankTotal,pd,dday,nextCash,rate,daily,cardDaily,
           cardLeft: goal-cardUsed};
 }
 function rateColor(rate){
@@ -598,8 +605,8 @@ function renderHome(){
   $("hNextCash").textContent = won(c.nextCash);
   $("hNextCash").style.color = c.nextCash<0 ? "var(--red)" : "";
   $("hDaily").textContent = won(c.daily);
-  $("hBill").textContent = won(c.bill);
-  $("hPlannedSub").textContent = "예정 지출 "+won(c.cardPlanned)+" 포함";
+  $("hCardDaily").textContent = won(c.cardDaily);
+  $("hCardDaily").style.color = c.cardDaily<0 ? "var(--red)" : "";
   $("statusBadge").textContent = statusOf(c);
   // 목표 달성률
   const cardPct = c.goal>0 ? Math.round(c.cardUsed/c.goal*100) : 0;
@@ -775,10 +782,17 @@ function renderSettings(){
     `<div class="row"><input value="${esc(f.name)}" onchange="editItem('fixedBank','${f.id}','name',this.value)">
      <input class="num" type="number" value="${f.amount}" onchange="editItem('fixedBank','${f.id}','amount',+this.value)">
      <button class="small danger-text" onclick="delItem('fixedBank','${f.id}')">✕</button></div>`).join("") || '<div class="center">없음</div>';
-  $("fixedCardList").innerHTML = s.fixedCard.map(f=>
-    `<div class="row"><input value="${esc(f.name)}" onchange="editItem('fixedCard','${f.id}','name',this.value)">
+  $("fixedCardList").innerHTML = s.fixedCard.map(f=>{
+    const on = fixedCardAppliedIds().has(f.id);
+    return `<div class="row"><input value="${esc(f.name)}" onchange="editItem('fixedCard','${f.id}','name',this.value)">
      <input class="num" type="number" value="${f.amount}" onchange="editItem('fixedCard','${f.id}','amount',+this.value)">
-     <button class="small danger-text" onclick="delItem('fixedCard','${f.id}')">✕</button></div>`).join("") || '<div class="center">없음</div>';
+     <button class="small" style="color:${on?"var(--green)":"var(--text2)"}" title="${on?"이번 달 반영됨 · 눌러서 취소":"이번 달 카드 사용액에 반영"}" onclick="toggleFixedCardApply('${f.id}')">${on?"✅":"➕"}</button>
+     <button class="small danger-text" onclick="delItem('fixedCard','${f.id}')">✕</button></div>`;
+  }).join("") || '<div class="center">없음</div>';
+  {
+    const total = s.fixedCard.length, on = s.fixedCard.filter(f=>fixedCardAppliedIds().has(f.id)).length;
+    $("fixedCardApplyStatus").textContent = total ? `이번 달(${viewYear}.${pad(viewMonth+1)}) 반영 현황: ${on}/${total}개` : "";
+  }
   // 카테고리
   $("catManage").innerHTML = s.categories.map(c=>
     `<button onclick="delCat('${esc(c)}')">${catEmoji(c)} ${esc(c)} ✕</button>`).join("");
@@ -805,6 +819,61 @@ window.delCat = c =>{
 window.delHoliday = h =>{
   DB.settings.customHolidays = DB.settings.customHolidays.filter(x=>x!==h);
   save(); refresh();
+};
+
+/* ==================== 카드값 포함 고정비 → 실제 카드 지출로 반영 ==================== */
+function fixedCardMonthPrefix(){ return viewYear+"-"+pad(viewMonth+1); }
+function fixedCardMonthDate(){
+  if(isCurrentMonthView()){ const n=new Date(); return n.getFullYear()+"-"+pad(n.getMonth()+1)+"-"+pad(n.getDate()); }
+  return viewYear+"-"+pad(viewMonth+1)+"-01";
+}
+function fixedCardAppliedIds(){
+  const prefix = fixedCardMonthPrefix();
+  return new Set(DB.tx.filter(t=>t.fixedRef && t.date.startsWith(prefix)).map(t=>t.fixedRef));
+}
+function fixedCardCategory(){
+  return DB.settings.categories.includes("구독") ? "구독" : (DB.settings.categories[0]||"기타");
+}
+window.toggleFixedCardApply = id=>{
+  const item = DB.settings.fixedCard.find(x=>x.id===id);
+  if(!item) return;
+  const prefix = fixedCardMonthPrefix();
+  const existing = DB.tx.find(t=>t.fixedRef===id && t.date.startsWith(prefix));
+  if(existing){
+    DB.tx = DB.tx.filter(t=>t!==existing);
+    save(); refresh(); toast(`'${item.name}' 반영 취소`);
+  } else {
+    DB.tx.push({id:uid(),created:Date.now(),type:"card",place:item.name,amount:+item.amount||0,
+      date:fixedCardMonthDate(),category:fixedCardCategory(),memo:"고정비 자동 반영",
+      planned:false,cardId:null,accountId:null,fixedRef:id});
+    save(); refresh(); toast(`'${item.name}' ${won(+item.amount||0)} 반영됨`);
+  }
+};
+window.applyAllFixedCard = ()=>{
+  const prefix = fixedCardMonthPrefix();
+  const cat = fixedCardCategory();
+  let added = 0;
+  DB.settings.fixedCard.forEach(item=>{
+    const existing = DB.tx.find(t=>t.fixedRef===item.id && t.date.startsWith(prefix));
+    if(!existing){
+      DB.tx.push({id:uid(),created:Date.now(),type:"card",place:item.name,amount:+item.amount||0,
+        date:fixedCardMonthDate(),category:cat,memo:"고정비 자동 반영",
+        planned:false,cardId:null,accountId:null,fixedRef:item.id});
+      added++;
+    }
+  });
+  if(!added) return toast("이미 모두 반영되어 있어요");
+  save(); refresh(); toast(`${added}건 반영 완료`);
+};
+window.removeAllFixedCard = ()=>{
+  const prefix = fixedCardMonthPrefix();
+  const ids = new Set(DB.settings.fixedCard.map(f=>f.id));
+  const targets = DB.tx.filter(t=>t.fixedRef && ids.has(t.fixedRef) && t.date.startsWith(prefix));
+  if(!targets.length) return toast("반영된 내역이 없어요");
+  if(!confirm(`${targets.length}건의 고정비 반영을 취소할까요?`)) return;
+  const targetIds = new Set(targets.map(t=>t.id));
+  DB.tx = DB.tx.filter(t=>!targetIds.has(t.id));
+  save(); refresh(); toast(`${targets.length}건 취소 완료`);
 };
 
 /* ==================== 지출 모달 ==================== */
@@ -899,7 +968,7 @@ function buildReport(){
 - 현재 현금: ${won(c.cash)}
 - 다음 월급: ${c.pd.getFullYear()}년 ${c.pd.getMonth()+1}월 ${c.pd.getDate()}일 (D-${c.dday})
 - 하루 사용 가능: ${won(c.daily)}
-- 예상 카드 청구액: ${won(c.bill)} (예정 지출 ${won(c.cardPlanned)} 포함)
+- 카드 하루 사용 가능: ${won(c.cardDaily)} (예정 지출 ${won(c.cardPlanned)}은 다음 달 예상 잔액 계산에만 반영)
 - 다음 월급 후 예상 시작 현금: ${won(c.nextCash)}
 - 재정 상태: ${statusOf(c)}
 
@@ -1102,6 +1171,8 @@ function bind(){
   $("addCard").onclick = ()=>{ DB.settings.cards.push({id:uid(),name:"새 카드"}); save(); refresh(); };
   $("addFixedBank").onclick = ()=>{ DB.settings.fixedBank.push({id:uid(),name:"새 고정비",amount:0}); save(); refresh(); };
   $("addFixedCard").onclick = ()=>{ DB.settings.fixedCard.push({id:uid(),name:"새 항목",amount:0}); save(); refresh(); };
+  $("fixedCardApplyAll").onclick = ()=> applyAllFixedCard();
+  $("fixedCardRemoveAll").onclick = ()=> removeAllFixedCard();
   $("addCat").onclick = ()=>{
     const c=$("newCat").value.trim();
     if(!c) return;
