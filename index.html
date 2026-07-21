@@ -208,7 +208,7 @@ textarea.report{min-height:180px;font-size:13px;line-height:1.5}
     <div class="card">
       <div class="label">하루 사용 가능</div>
       <div class="big-num" id="hDaily" style="font-size:24px">0원</div>
-      <div class="sub">현금 ÷ 남은 일수</div>
+      <div class="sub" id="hDailySub">현금 ÷ 남은 일수</div>
     </div>
     <div class="card">
       <div class="label">카드 하루 사용 가능</div>
@@ -563,9 +563,11 @@ function calc(){
   const cardBillForProjection = Math.max(goal, bill);
   const nextCash = cash + (+DB.settings.salary||0) - cardBillForProjection - fixedBankTotal;
   const rate = goal>0 ? (cardUsed/goal*100) : 0;
-  const daily = dday>0 ? Math.floor(cash/dday) : cash;
+  const cashGoal = +DB.settings.cashGoal||0;
+  const cashSpendable = cash - cashGoal;
+  const daily = dday>0 ? Math.floor(cashSpendable/dday) : cashSpendable;
   const cardDaily = dday>0 ? Math.floor((goal-cardUsed)/dday) : (goal-cardUsed);
-  return {cardUsed,cardPlanned,cashUsed,cash,goal,bill,fixedBankTotal,pd,dday,nextCash,rate,daily,cardDaily,
+  return {cardUsed,cardPlanned,cashUsed,cash,goal,bill,fixedBankTotal,pd,dday,nextCash,rate,daily,cardDaily,cashGoal,cashSpendable,
           cardLeft: goal-cardUsed};
 }
 function rateColor(rate){
@@ -605,6 +607,10 @@ function renderHome(){
   $("hNextCash").textContent = won(c.nextCash);
   $("hNextCash").style.color = c.nextCash<0 ? "var(--red)" : "";
   $("hDaily").textContent = won(c.daily);
+  $("hDaily").style.color = c.daily<0 ? "var(--red)" : "";
+  $("hDailySub").textContent = c.cashGoal>0
+    ? `(현금 ${won(c.cash)} - 목표 ${won(c.cashGoal)}) ÷ 남은 일수`
+    : "현금 ÷ 남은 일수";
   $("hCardDaily").textContent = won(c.cardDaily);
   $("hCardDaily").style.color = c.cardDaily<0 ? "var(--red)" : "";
   $("statusBadge").textContent = statusOf(c);
